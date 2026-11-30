@@ -56,8 +56,10 @@ class _MockBackend:
 
 
 class _Client:
-    def __init__(self, backend, timeout=None):
-        self.backend = backend
+    backend = None
+
+    def __init__(self, timeout=None):
+        self.backend = _Client.backend
 
     async def __aenter__(self):
         return self
@@ -82,11 +84,13 @@ class AdapterContractTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.env.start()
+        _Client.backend = self.backend
         self.client_patch = patch.object(adapter.httpx, "AsyncClient", _Client)
         self.client_patch.start()
 
     async def asyncTearDown(self):
         self.client_patch.stop()
+        _Client.backend = None
         self.env.stop()
 
     async def test_persist_then_read_after_client_recreation(self):
