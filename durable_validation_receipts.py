@@ -16,19 +16,26 @@ class ReceiptPersistenceUnavailable(RuntimeError):
 
 def _config() -> tuple[str, str]:
     base = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
-    key = os.environ.get("SUPABASE_KEY", "").strip()
+    # Receipt writes bypass client RLS only through the server-side service key.
+    # SUPABASE_KEY is the public/anon key elsewhere in this application and
+    # must never be used for privileged receipt persistence.
+    key = (os.environ.get("SUPABASE_SERVICE_KEY")
+           or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     if not base.startswith("https://") or not key:
-        raise ReceiptPersistenceUnavailable("Supabase durable receipt storage is not configured.")
+        raise ReceiptPersistenceUnavailable("Supabase service credentials for durable receipt storage are not configured.")
     return base, key
 
 
 def _headers(key: str, prefer: str | None = None) -> dict[str, str]:
     headers = {
         "apikey": key,
-        "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
+    # Modern sb_secret_ keys are opaque API keys, not JWTs; legacy
+    # service_role JWTs still require the Bearer header.
+    if not key.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {key}"
     if prefer:
         headers["Prefer"] = prefer
     return headers
@@ -260,29 +267,8 @@ def install_durable_middleware(app, core, receipt_cache, authority_check,
                     "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
                 }, status_code=403)
 
-            try:
-                consumed = await consume_validation_receipt(rid, proposal_id)
-            except ReceiptPersistenceUnavailable:
-                return JSONResponse({
-                    "revalidation_id": rid,
-                    "proposal_id": proposal_id,
-                    "ruling": "ATOMIC_RECEIPT_CONSUME_UNAVAILABLE",
-                    "allowed": False,
-                    "checked_at": now_fn(),
-                    "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
-                }, status_code=503)
-            if not consumed:
-                return JSONResponse({
-                    "revalidation_id": rid,
-                    "proposal_id": proposal_id,
-                    "ruling": "REVALIDATION_RECEIPT_ALREADY_CONSUMED",
-                    "allowed": False,
-                    "reason": "Another request consumed this receipt first.",
-                    "checked_at": now_fn(),
-                    "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
-                }, status_code=403)
-
-            record = consumed
+            # Re-check mutable authority and capacity before consuming the
+            # one-time receipt. A blocked request must not burn a valid receipt.
             authority = authority_check(
                 record["agent_id"], record["action_type"], record.get("amount")
             )
@@ -305,6 +291,41 @@ def install_durable_middleware(app, core, receipt_cache, authority_check,
                     "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
                 })
                 return JSONResponse(blocked, status_code=403)
+
+            # Consume only after signature, proposal, ruling, authority and
+            # capacity checks pass. The database update remains the single
+            # atomic winner across concurrent workers and replicas.
+            try:
+                consumed = await consume_validation_receipt(rid, proposal_id)
+            except ReceiptPersistenceUnavailable:
+                return JSONResponse({
+                    "revalidation_id": rid,
+                    "proposal_id": proposal_id,
+                    "ruling": "ATOMIC_RECEIPT_CONSUME_UNAVAILABLE",
+                    "allowed": False,
+                    "checked_at": now_fn(),
+                    "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
+                }, status_code=503)
+            if not consumed:
+                return JSONResponse({
+                    "revalidation_id": rid,
+                    "proposal_id": proposal_id,
+                    "ruling": "REVALIDATION_RECEIPT_ALREADY_CONSUMED",
+                    "allowed": False,
+                    "reason": "Another request consumed this receipt first.",
+                    "checked_at": now_fn(),
+                    "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
+                }, status_code=403)
+            if consumed != record:
+                return JSONResponse({
+                    "revalidation_id": rid,
+                    "proposal_id": proposal_id,
+                    "ruling": "REVALIDATION_RECEIPT_CHANGED",
+                    "allowed": False,
+                    "reason": "The atomically consumed record differs from the validated record.",
+                    "checked_at": now_fn(),
+                    "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
+                }, status_code=503)
 
             result = await core.execution_authorize(
                 req,
