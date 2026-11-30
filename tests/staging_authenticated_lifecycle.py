@@ -203,6 +203,44 @@ try:
     consume(revocation_probe,revocation_consume_request,expected_status=403)
     print("PASS: agent revocation invalidates pending authority before consumption")
 
+    # Race an atomic consume against agent revocation. The DB lock order must
+    # linearize the operations: consume may win before revocation, or revocation
+    # may win and make consume fail closed. A post-race receipt must never remain
+    # consumable.
+    race_probe=register_agent("staging-authority-revoke-race-probe",["payments.approve"])
+    race_decision,race_consume_request=evaluate(
+        race_probe,None,{"probe_id":"REVOKE-CONSUME-RACE-001","amount_minor":300}
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        consume_future=executor.submit(
+            call,BASE+"/v1/runtime/authority/consume","POST",owner_tenant,race_consume_request
+        )
+        revoke_future=executor.submit(revoke_agent,race_probe["agent_id"])
+        race_consume_status,race_consume_result=consume_future.result()
+        race_revoke_result=revoke_future.result()
+    assert race_revoke_result.get("status")=="REVOKED","agent revocation lost consume/revoke race"
+    assert race_consume_status in (200,403,409), (
+        f"unexpected consume/revoke race status: HTTP {race_consume_status}"
+    )
+    status,race_receipt=call(
+        BASE+f"/v1/runtime/authority/receipts/{race_decision['commitment_id']}",
+        headers=owner_tenant,
+    )
+    assert (
+        status==200
+        and race_receipt.get("issuer_signature_valid") is True
+        and race_receipt.get("consumable") is False
+    ), f"consume/revoke race left an invalid or consumable receipt: HTTP {status}"
+    if race_consume_status==200:
+        assert race_receipt.get("consumed") is True, (
+            "consume returned success but durable receipt is not consumed"
+        )
+    else:
+        assert race_receipt.get("consumed") is False, (
+            "consume failed but commitment was marked consumed"
+        )
+    print("PASS: consume-versus-agent-revocation race leaves no consumable authority")
+
     grantor=register_agent("staging-grantor",["payments.approve","payments.read"])
     grantee=register_agent("staging-grantee",["payments.read"])
     rotate_agent_key(grantor)
