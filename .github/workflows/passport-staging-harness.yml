@@ -1,0 +1,39 @@
+name: Passport staging harness checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/*passport*staging*"
+      - "tests/passport_runtime_authority_acceptance.py"
+      - "STAGING_ACCEPTANCE_HARNESS.md"
+      - ".github/workflows/passport-staging-harness.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harness-syntax-and-safe-skip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install harness dependencies
+        run: python -m pip install --upgrade pip pytest pytest-asyncio httpx pynacl rfc8785
+      - name: Compile fixture tools and acceptance tests
+        run: |
+          python -m py_compile \
+            scripts/provision_passport_staging_fixture.py \
+            scripts/cleanup_passport_staging_fixture.py \
+            tests/passport_runtime_authority_acceptance.py
+      - name: Verify acceptance suite safely skips without staging credentials
+        env:
+          VGS_PASSPORT_STAGING_URLS: ""
+          VGS_PASSPORT_STAGING_API_KEY: ""
+          VGS_PASSPORT_FIXTURE: "nonexistent-fixture.json"
+        run: pytest -q tests/passport_runtime_authority_acceptance.py
