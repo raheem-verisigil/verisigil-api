@@ -1,0 +1,30 @@
+name: Replay Recovery Assurance — Adapter Contract
+
+on:
+  push:
+    branches:
+      - internal/replay-recovery-assurance-build-20261130
+  pull_request:
+    branches:
+      - security/terry-fail-closed-execution-20261113
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  adapter-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install minimal adapter dependencies
+        run: python -m pip install httpx
+      - name: Run adapter contract tests
+        env:
+          SUPABASE_URL: https://adapter-contract.invalid
+          SUPABASE_KEY: test-key-not-secret
+        run: python -m unittest tests.test_replay_recovery_adapter_contract -v
