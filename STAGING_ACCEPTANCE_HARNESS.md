@@ -35,6 +35,8 @@ Run the acceptance tests:
 set -a
 source passport_staging.env
 set +a
+# Route persistence and race tests across two separately deployed API services.
+export VGS_PASSPORT_STAGING_URLS="https://verisigil-passport-staging-api-staging.up.railway.app,https://verisigil-passport-staging-api-b-staging.up.railway.app"
 pytest -q tests/passport_runtime_authority_acceptance.py
 \`\`\`
 
@@ -50,7 +52,7 @@ pytest -q tests/passport_runtime_authority_acceptance.py
 8. Revocation: evaluate, revoke the disposable agent/key, then prove consume is denied and the commitment remains unconsumed.
 9. Synthetic sink enforcement: a test-only ledger accepts exactly one valid consumed receipt and records zero effects for absent, invalid, mismatched, expired, revoked, or replayed receipts.
 
-A single Railway replica cannot satisfy the independent-instance gate. Do not label concurrent multi-instance testing passed until two separately identified deployments are verified against the same isolated Supabase project.
+The two Railway services are separately deployed and configured to reference the primary service's isolated-staging Supabase variables. Confirm both deployments remain healthy and both registry loads complete before the race test. The test uses the two public hosts above. Do not label concurrent multi-instance testing passed until the actual race produces exactly one HTTP 200 and one HTTP 409, followed by a persisted consumed receipt.
 
 ## Cleanup
 
