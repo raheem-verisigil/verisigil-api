@@ -1,8 +1,4 @@
-"""Black-box acceptance tests for the Passport runtime-authority API.
-
-Requires a disposable synthetic agent and tenant API key in isolated staging.
-Never point these tests at production. Private keys stay on the test runner.
-"""
+"""Black-box acceptance tests for the Passport runtime-authority API."""
 import asyncio
 import base64
 import hashlib
@@ -18,6 +14,7 @@ from nacl.signing import SigningKey
 
 BASES = [v.strip().rstrip("/") for v in os.getenv("VGS_PASSPORT_STAGING_URLS", "").split(",") if v.strip()]
 API_KEY = os.getenv("VGS_PASSPORT_STAGING_API_KEY", "")
+TENANT_B_API_KEY = os.getenv("VGS_PASSPORT_TENANT_B_API_KEY", "")
 FIXTURE = Path(os.getenv("VGS_PASSPORT_FIXTURE", "passport_staging_fixture.json"))
 pytestmark = pytest.mark.skipif(
     not BASES or not API_KEY or not FIXTURE.exists(),
@@ -26,7 +23,7 @@ pytestmark = pytest.mark.skipif(
 
 def data():
     d = json.loads(FIXTURE.read_text())
-    required = {"agent_id", "key_id", "private_key_b64", "action", "parameters"}
+    required = {"agent_id", "org_id", "tenant_b_org_id", "key_id", "private_key_b64", "action", "parameters"}
     assert required.issubset(d), f"Missing fixture fields: {sorted(required - set(d))}"
     raw = base64.b64decode(d["private_key_b64"], validate=True)
     assert len(raw) == 32
@@ -46,8 +43,8 @@ def action_obj(d, params, action=None):
         "delegation_id": d.get("delegation_id"),
     }
 
-def headers():
-    return {"x-api-key": API_KEY, "content-type": "application/json"}
+def headers(api_key=API_KEY):
+    return {"x-api-key": api_key, "content-type": "application/json"}
 
 async def evaluate(c, base, d, key, params=None):
     params = d["parameters"] if params is None else params
@@ -60,7 +57,7 @@ async def evaluate(c, base, d, key, params=None):
     assert result["execution_authorized"] is False and result["actuator_invoked"] is False
     return result
 
-async def consume(c, base, d, key, cid, params=None, action=None):
+async def consume(c, base, d, key, cid, params=None, action=None, api_key=API_KEY):
     params = d["parameters"] if params is None else params
     obj = action_obj(d, params, action)
     digest = hashlib.sha256(rfc8785.dumps(obj)).hexdigest()
@@ -76,7 +73,7 @@ async def consume(c, base, d, key, cid, params=None, action=None):
         "parameters": params,
         "agent_signature": sign(key, proof),
     }
-    return await c.post(base + "/v1/runtime/authority/consume", headers=headers(), json=payload)
+    return await c.post(base + "/v1/runtime/authority/consume", headers=headers(api_key), json=payload)
 
 @pytest.mark.asyncio
 async def test_evaluation_is_persisted_and_receipt_readable():
@@ -111,6 +108,28 @@ async def test_altered_action_is_rejected_without_consuming():
         assert r.status_code == 409, r.text
         read = await c.get(BASES[0] + f"/v1/runtime/authority/receipts/{result['commitment_id']}", headers=headers())
         assert read.status_code == 200 and read.json()["consumed"] is False
+
+@pytest.mark.asyncio
+async def test_tenant_b_cannot_read_or_consume_tenant_a_commitment():
+    if not TENANT_B_API_KEY:
+        pytest.skip("A separate synthetic tenant-B API key is required.")
+    d, key = data()
+    async with httpx.AsyncClient(timeout=20) as c:
+        result = await evaluate(c, BASES[0], d, key)
+        path = f"/v1/runtime/authority/receipts/{result['commitment_id']}"
+        read = await c.get(BASES[0] + path, headers=headers(TENANT_B_API_KEY))
+        assert read.status_code == 404, read.text
+        denied = await c.post(
+            BASES[0] + "/v1/runtime/authority/consume",
+            headers=headers(TENANT_B_API_KEY),
+            json={
+                "commitment_id": result["commitment_id"],
+                "action": d["action"],
+                "parameters": d["parameters"],
+                "agent_signature": "not-a-valid-signature",
+            },
+        )
+        assert denied.status_code == 404, denied.text
 
 @pytest.mark.asyncio
 async def test_concurrent_consume_across_independent_instances_has_one_winner():
