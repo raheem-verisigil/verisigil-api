@@ -91,6 +91,8 @@ def main() -> None:
     }
     # Save before the first remote write so even an interrupted run has a journal.
     save_journal(state)
+    api_key_a_raw = None
+    api_key_b_raw = None
     try:
         with httpx.Client(timeout=20) as client:
             state["org_id"] = create_tenant(client, "A")
@@ -127,8 +129,8 @@ def main() -> None:
                 ["authority:evaluate", "authority:consume", "receipts:read"],
             )
             state["api_key_id"] = api_key_a["key_id"]
+            api_key_a_raw = api_key_a["api_key"]
             # Store the raw key only in the owner-only journal and environment file.
-            state["api_key_a"] = api_key_a["api_key"]
             save_journal(state)
 
             api_key_b = create_api_key(
@@ -136,7 +138,7 @@ def main() -> None:
                 ["authority:consume", "receipts:read"],
             )
             state["tenant_b_api_key_id"] = api_key_b["key_id"]
-            state["api_key_b"] = api_key_b["api_key"]
+            api_key_b_raw = api_key_b["api_key"]
             state["provisioning_complete"] = True
             save_journal(state)
 
@@ -148,8 +150,8 @@ def main() -> None:
         raise
 
     env_text = "\n".join([
-        f"export VGS_PASSPORT_STAGING_API_KEY={shlex.quote(state['api_key_a'])}",
-        f"export VGS_PASSPORT_TENANT_B_API_KEY={shlex.quote(state['api_key_b'])}",
+        f"export VGS_PASSPORT_STAGING_API_KEY={shlex.quote(api_key_a_raw)}",
+        f"export VGS_PASSPORT_TENANT_B_API_KEY={shlex.quote(api_key_b_raw)}",
         f"export VGS_PASSPORT_STAGING_URLS={shlex.quote(BASE)}",
         f"export VGS_PASSPORT_FIXTURE={shlex.quote(str(FIXTURE))}",
         "",
