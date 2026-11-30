@@ -1,4 +1,9 @@
-"""Revoke only the disposable Passport agent and API keys created by the fixture script."""
+"""Revoke only resources recorded in the Passport staging fixture journal.
+
+Tenant deletion is not currently exposed by the Passport API. Cleanup therefore
+revokes every created API key, agent key and agent, then reports retained empty
+tenant records so they are not mistaken for deleted resources.
+"""
 from __future__ import annotations
 
 import json
@@ -11,6 +16,7 @@ BASE = os.environ["VGS_PASSPORT_STAGING_BASE_URL"].rstrip("/")
 OWNER_JWT = os.environ["OWNER_SUPABASE_JWT"]
 FIXTURE = Path(os.getenv("VGS_PASSPORT_FIXTURE", "passport_staging_fixture.json"))
 
+
 def headers(org_id: str) -> dict[str, str]:
     return {
         "Authorization": f"Bearer {OWNER_JWT}",
@@ -18,25 +24,59 @@ def headers(org_id: str) -> dict[str, str]:
         "x-org-id": org_id,
     }
 
+
+def revoke(client: httpx.Client, label: str, url: str, org_id: str) -> bool:
+    response = client.post(url, headers=headers(org_id))
+    if response.status_code in (200, 204):
+        print(f"{label}: HTTP {response.status_code}")
+        return True
+    if response.status_code == 404:
+        print(f"{label}: already absent (HTTP 404)")
+        return True
+    print(f"{label}: FAILED HTTP {response.status_code}; response body withheld")
+    return False
+
+
 def main() -> None:
+    if not FIXTURE.exists():
+        raise SystemExit(f"Fixture journal not found: {FIXTURE}")
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    if fixture.get("base_url") and fixture["base_url"].rstrip("/") != BASE:
+        raise SystemExit("Refusing cleanup: journal base URL does not match VGS_PASSPORT_STAGING_BASE_URL.")
+
+    outcomes = []
     with httpx.Client(timeout=20) as client:
-        key_a = client.post(
-            f"{BASE}/v1/agent-identity/api-keys/{fixture['api_key_id']}/revoke",
-            headers=headers(fixture["org_id"]),
-        )
-        agent = client.post(
-            f"{BASE}/v1/agent-identity/agents/{fixture['agent_id']}/revoke",
-            headers=headers(fixture["org_id"]),
-        )
-        key_b = client.post(
-            f"{BASE}/v1/agent-identity/api-keys/{fixture['tenant_b_api_key_id']}/revoke",
-            headers=headers(fixture["tenant_b_org_id"]),
-        )
-    for label, response in (("Tenant A API key", key_a), ("Tenant A agent", agent), ("Tenant B API key", key_b)):
-        print(f"{label} revocation: HTTP {response.status_code}")
-        response.raise_for_status()
-    print("Disposable fixture credentials and agent revoked. Remove local fixture and env files securely.")
+        org_a = fixture.get("org_id")
+        org_b = fixture.get("tenant_b_org_id")
+        if org_a and fixture.get("api_key_id"):
+            outcomes.append(revoke(
+                client, "Tenant A API key",
+                f"{BASE}/v1/agent-identity/api-keys/{fixture['api_key_id']}/revoke", org_a,
+            ))
+        if org_a and fixture.get("agent_id"):
+            outcomes.append(revoke(
+                client, "Agent identity",
+                f"{BASE}/v1/agent-identity/agents/{fixture['agent_id']}/revoke", org_a,
+            ))
+        if org_a and fixture.get("key_id"):
+            outcomes.append(revoke(
+                client, "Agent public key",
+                f"{BASE}/v1/agent-identity/keys/{fixture['key_id']}/revoke", org_a,
+            ))
+        if org_b and fixture.get("tenant_b_api_key_id"):
+            outcomes.append(revoke(
+                client, "Tenant B API key",
+                f"{BASE}/v1/agent-identity/api-keys/{fixture['tenant_b_api_key_id']}/revoke", org_b,
+            ))
+
+    if not all(outcomes):
+        raise SystemExit("Cleanup incomplete. Keep the journal and retry only after investigating the reported failures.")
+    print("All recorded credentials and agent identity revocations were confirmed.")
+    tenants = [x for x in (fixture.get("org_id"), fixture.get("tenant_b_org_id")) if x]
+    if tenants:
+        print("Tenant records retained (the API has no tenant-delete endpoint): " + ", ".join(tenants))
+    print("After independently verifying revocation, securely remove the local fixture and env files.")
+
 
 if __name__ == "__main__":
     main()
