@@ -18,7 +18,7 @@ TENANT_B_API_KEY = os.getenv("VGS_PASSPORT_TENANT_B_API_KEY", "")
 FIXTURE = Path(os.getenv("VGS_PASSPORT_FIXTURE", "passport_staging_fixture.json"))
 PRIVATE_KEY_FILE = Path(os.getenv("VGS_PASSPORT_PRIVATE_KEY_FILE", "passport_staging_private_key.b64"))
 pytestmark = pytest.mark.skipif(
-    not BASES or not API_KEY or not FIXTURE.exists(),
+    not BASES or not API_KEY or not FIXTURE.exists() or not PRIVATE_KEY_FILE.exists(),
     reason="Requires isolated staging URLs, synthetic tenant API key and fixture.",
 )
 
