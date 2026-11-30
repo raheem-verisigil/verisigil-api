@@ -199,3 +199,80 @@ Every test must retain: exact commit SHA, environment identity, sanitized reques
 - Do not merge, deploy or enable production execution based only on this design document.
 
 **Completion criterion:** The actuator integration is not complete until an isolated, independently observable sink passes the applicable acceptance tests and its durable outcomes are linked to the exact Passport receipt.
+
+
+## 13. Source-verified signing and canonicalization findings (2026-11-30)
+
+A direct review of `agent_identity_layer.py` and the `main.py` blob on the current `main` branch identified an important distinction that the initial design must preserve:
+
+### 13.1 Two different canonicalization contracts exist today
+
+- The Passport action digest is computed by `_digest()`, which uses `rfc8785.dumps()` (RFC 8785 JSON Canonicalization Scheme) and SHA-256.
+- The issuer signature created by `core.sign_governance_payload()` does **not** use RFC 8785. It serializes claims with Python `json.dumps(payload, sort_keys=True, separators=(",", ":"))`, encodes UTF-8, and signs those bytes with PyNaCl Ed25519. The signature is prefixed `Ed25519:`.
+- Therefore a verifier must not assume the issuer signature uses the same canonicalization as `action_digest`. V1 verification must reproduce the existing Python JSON serialization exactly. V2 should define a new, explicit cross-language canonicalization profile and domain separation; it must not silently change the V1 verifier.
+
+### 13.2 Current issuer key source is not a key ring
+
+The inspected `main.py` initializes `SIGNING_KEY = SigningKey(SHA256(SIGN_SECRET))`, then assigns `_SIGNING_KEY = SIGNING_KEY` and `_VERIFY_KEY = SIGNING_KEY.verify_key`. The Passport module delegates receipt signing and verification to these core functions.
+
+The source also contains public-key diagnostics and comments referring to `ED25519_SIGNING_KEY_B64`, but the inspected initialization path for `sign_governance_payload` derives its key from `SIGN_SECRET`. This is a configuration/documentation inconsistency that must be resolved before an external actuator relies on a published key identity. Do not assume a configurable multi-key key ring or rotation mechanism exists today.
+
+The active public key can be read from the existing public-key endpoint, but a public key endpoint alone does not provide a stable, authenticated key-version lifecycle or a historical trust policy. The actuator contract therefore remains blocked on explicit issuer-key lifecycle design.
+
+### 13.3 V2 receipt proposal (not implemented)
+
+Use a new schema identifier, for example `VERISIGIL-EXECUTION-AUTHORITY-RECEIPT-2.0`, with a signed claim set containing at minimum:
+
+- `issuer`: stable issuer identifier.
+- `issuer_kid`: immutable key identifier derived from the exact public key (for example, full SHA-256 fingerprint of the 32-byte Ed25519 public key).
+- `issuer_alg`: exactly `Ed25519` for this profile.
+- `commitment_id`, `org_id`, `agent_id`, `key_id`, `delegation_id`.
+- `audience`: the exact actuator/service identity selected and authorized at evaluation time, not supplied later as an unsigned consume-time override.
+- `action`, `action_digest`, and a versioned `action_schema` / canonical-envelope identifier.
+- `decision`: exactly `AUTHORIZED`.
+- `issued_at` and `expires_at` as UTC RFC 3339 timestamps with explicit offset / UTC normalization.
+- `consumed_at` and a unique `receipt_id`.
+- `actuator_invoked`: remains `false`; actuator outcome evidence is a separate artifact.
+
+V2 signing bytes should be defined independently of V1, preferably as a domain-separated message such as:
+
+```
+UTF8("VERISIGIL-EXECUTION-AUTHORITY-RECEIPT-2.0\0")
+|| RFC8785(claims)
+```
+
+The exact byte profile, UTF-8 handling, duplicate-key rejection, number constraints, timestamp grammar and signature encoding must be normative and covered by cross-language test vectors before implementation. V2 must use a dedicated, explicitly configured signing-key ring with one active private key and retained verify-only public keys. Each key has an immutable `kid`, activation time, retirement time and verification-retention policy. Rotation must not invalidate previously issued receipts during their supported verification lifetime. The active `kid` must be signed inside the claim set; a verifier must resolve it only against a trusted configured issuer key set, never a caller-provided public key.
+
+Do not assume the existing `SIGN_SECRET`-derived key can be safely repurposed as this key ring. Preserve V1 signing and verification during a compatibility period; V1 receipts remain distinguishable and must not be silently upgraded or treated as V2.
+
+### 13.4 Audience must be fixed before commitment creation
+
+The current `AuthorityEvaluate` request has no audience field, and the current commitment record / atomic consume RPC contract does not bind a protected actuator identity. Adding `audience` only to the consume request or outer actuator request would permit an unsigned routing choice.
+
+For V2, audience must be supplied to evaluation, validated against an allow-listed actuator registry, included in the signed decision and canonical V2 action envelope, persisted with the commitment, and rechecked by the atomic consume operation. The V2 consume receipt must copy the committed audience from the database row. A database migration and versioned atomic RPC change are therefore required; application-only validation is insufficient.
+
+### 13.5 Expiry must be explicit and must not extend authority
+
+The current pending commitment has an `expires_at` stored in the database and included in the signed evaluation decision. The current consumed receipt claims do not include that expiry. V2 must carry a signed expiry that is no later than the original authority commitment expiry. Consumption after expiry must fail atomically, and an actuator must reject a receipt after its signed expiry.
+
+This deliberately means a commitment consumed close to expiry may have little or no time left for actuator dispatch. Do not silently extend validity at the actuator. If a use case needs a separate post-consume execution window, it requires a separately approved policy and a cryptographically bound authorization rule; it cannot be inferred or added as an unsigned grace period.
+
+### 13.6 Additional source-level blockers before implementation
+
+- The current consume handler reads the commitment, checks action digest and agent proof, re-evaluates identity, constructs a receipt, and then calls the atomic consume RPC. The atomic RPC is the durable consume linearization point; V2 audience and expiry checks must be enforced inside that same atomic database operation, not only in the preceding application reads.
+- The receipt currently uses `org_id` as the tenant claim. V2 may retain this field for compatibility but should define a single canonical tenant-claim name and semantics.
+- The current receipt's `key_id` is the agent's public-key fingerprint, not the VeriSigil issuer signing-key identifier. V2 must keep agent `key_id` and issuer `issuer_kid` distinct and unambiguous.
+- Current receipt retrieval verifies the signature using the same process-local core key. A multi-key verifier must validate historical receipts using the issuer key identified by `issuer_kid`, including after active-key rotation.
+
+## 14. Revised implementation gates
+
+1. Resolve and document the actual deployed signing-key source and public-key identity; compare the public key exposed by staging with the expected configuration without exposing secrets.
+2. Specify and test V1 cross-language verification vectors from real synthetic receipts.
+3. Approve the V2 issuer key-ring configuration, key publication/trust distribution, rotation overlap and retirement rules.
+4. Freeze the V2 claim schema, RFC 8785/domain-separated signature bytes, timestamp grammar, audience registry and action-schema version.
+5. Add an additive database migration and a versioned atomic consume RPC that binds audience and expiry to the commitment.
+6. Add compatibility tests proving V1 receipts and existing clients remain unchanged.
+7. Only then implement a staging-only V2 receipt issuer and independent actuator verifier.
+8. Run the 22 actuator acceptance scenarios and retain raw evidence before considering any production adapter.
+
+**New explicit blocker:** Do not build the actuator verifier against an assumed issuer key or an assumed signature canonicalization. The source review proves that the V1 signer is a single-key Ed25519 implementation with Python JSON canonicalization, while the action digest separately uses RFC 8785. V2 must be a distinct, versioned protocol.
