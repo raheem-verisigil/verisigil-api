@@ -107,7 +107,7 @@ def main() -> None:
     # contains identifiers only and can be inspected without exposing private key material.
     private_fd = os.open(PRIVATE_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(private_fd, "w", encoding="ascii") as private_handle:
-        private_handle.write(base64.b64encode(bytes(key)).decode("ascii") + "\\n")
+        private_handle.write(base64.b64encode(bytes(key)).decode("ascii") + "\n")
         private_handle.flush()
         os.fsync(private_handle.fileno())
     # Save before the first remote write so even an interrupted run has a journal.
