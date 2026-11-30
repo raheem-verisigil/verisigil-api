@@ -160,6 +160,49 @@ def revoke_agent(agent_id):
     return result
 
 try:
+    # A pending commitment is bound to the exact signing key used at evaluation.
+    rotation_probe=register_agent("staging-authority-rotation-probe",["payments.approve"])
+    rotation_decision,rotation_consume_request=evaluate(
+        rotation_probe,None,{"probe_id":"ROTATION-PENDING-001","amount_minor":100}
+    )
+    rotation_commitment=rotation_decision["commitment_id"]
+    status,rotation_receipt=call(
+        BASE+f"/v1/runtime/authority/receipts/{rotation_commitment}",headers=owner_tenant
+    )
+    assert status==200 and rotation_receipt.get("issuer_signature_valid") is True and rotation_receipt.get("consumable") is True, (
+        "rotation probe must begin with a valid pending commitment"
+    )
+    rotate_agent_key(rotation_probe)
+    status,rotation_receipt=call(
+        BASE+f"/v1/runtime/authority/receipts/{rotation_commitment}",headers=owner_tenant
+    )
+    assert status==200 and rotation_receipt.get("issuer_signature_valid") is True and rotation_receipt.get("consumable") is False, (
+        f"key rotation did not invalidate pending commitment: HTTP {status}"
+    )
+    consume(rotation_probe,rotation_consume_request,expected_status=403)
+    print("PASS: key rotation invalidates pending authority signed by the previous key")
+
+    # Agent revocation must invalidate outstanding, not-yet-consumed commitments.
+    revocation_probe=register_agent("staging-authority-revocation-probe",["payments.approve"])
+    revocation_decision,revocation_consume_request=evaluate(
+        revocation_probe,None,{"probe_id":"REVOCATION-PENDING-001","amount_minor":200}
+    )
+    revocation_commitment=revocation_decision["commitment_id"]
+    revoke_result=revoke_agent(revocation_probe["agent_id"])
+    assert revoke_result.get("revoked_keys",0)>=1,"agent revocation did not revoke its active key"
+    status,revocation_receipt=call(
+        BASE+f"/v1/runtime/authority/receipts/{revocation_commitment}",headers=owner_tenant
+    )
+    assert (
+        status==200
+        and revocation_receipt.get("issuer_signature_valid") is True
+        and revocation_receipt.get("consumed") is False
+        and revocation_receipt.get("consumable") is False
+        and revocation_receipt.get("current_decision")=="REFUSED"
+    ), f"agent revocation did not invalidate pending commitment: HTTP {status}"
+    consume(revocation_probe,revocation_consume_request,expected_status=403)
+    print("PASS: agent revocation invalidates pending authority before consumption")
+
     grantor=register_agent("staging-grantor",["payments.approve","payments.read"])
     grantee=register_agent("staging-grantee",["payments.read"])
     rotate_agent_key(grantor)
