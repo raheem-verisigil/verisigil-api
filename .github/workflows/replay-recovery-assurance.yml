@@ -27,4 +27,4 @@ jobs:
         env:
           SUPABASE_URL: https://adapter-contract.invalid
           SUPABASE_KEY: test-key-not-secret
-        run: python -m unittest tests.test_replay_recovery_adapter_contract -v
+        run: python -m unittest discover -s tests -p 'test_replay_recovery_adapter_contract.py' -v
