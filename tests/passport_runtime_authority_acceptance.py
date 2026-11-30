@@ -16,16 +16,18 @@ BASES = [v.strip().rstrip("/") for v in os.getenv("VGS_PASSPORT_STAGING_URLS", "
 API_KEY = os.getenv("VGS_PASSPORT_STAGING_API_KEY", "")
 TENANT_B_API_KEY = os.getenv("VGS_PASSPORT_TENANT_B_API_KEY", "")
 FIXTURE = Path(os.getenv("VGS_PASSPORT_FIXTURE", "passport_staging_fixture.json"))
+PRIVATE_KEY_FILE = Path(os.getenv("VGS_PASSPORT_PRIVATE_KEY_FILE", "passport_staging_private_key.b64"))
 pytestmark = pytest.mark.skipif(
-    not BASES or not API_KEY or not FIXTURE.exists(),
+    not BASES or not API_KEY or not FIXTURE.exists() or not PRIVATE_KEY_FILE.exists(),
     reason="Requires isolated staging URLs, synthetic tenant API key and fixture.",
 )
 
 def data():
     d = json.loads(FIXTURE.read_text())
-    required = {"agent_id", "org_id", "tenant_b_org_id", "key_id", "private_key_b64", "action", "parameters"}
+    required = {"agent_id", "org_id", "tenant_b_org_id", "key_id", "action", "parameters"}
     assert required.issubset(d), f"Missing fixture fields: {sorted(required - set(d))}"
-    raw = base64.b64decode(d["private_key_b64"], validate=True)
+    assert PRIVATE_KEY_FILE.exists(), "Separate owner-only private signing-key file is required"
+    raw = base64.b64decode(PRIVATE_KEY_FILE.read_text(encoding="ascii").strip(), validate=True)
     assert len(raw) == 32
     key = SigningKey(raw)
     assert hashlib.sha256(bytes(key.verify_key)).hexdigest() == d["key_id"], "Key fingerprint mismatch"
