@@ -1,3 +1,5 @@
 __pycache__/
 passport.json
 compare_passport.py
+passport_staging_fixture.json
+passport_staging.env
