@@ -24,6 +24,7 @@ ACTION = os.getenv("VGS_PASSPORT_TEST_ACTION", "synthetic.acceptance_probe")
 PARAMETERS = {"fixture": "verisigil-isolated-staging", "run_id": str(uuid.uuid4())}
 FIXTURE = Path(os.getenv("VGS_PASSPORT_FIXTURE", "passport_staging_fixture.json"))
 ENV_FILE = Path(os.getenv("VGS_PASSPORT_ENV_FILE", "passport_staging.env"))
+PRIVATE_KEY_FILE = Path(os.getenv("VGS_PASSPORT_PRIVATE_KEY_FILE", "passport_staging_private_key.b64"))
 
 
 def save_journal(state: dict) -> None:
@@ -79,8 +80,8 @@ def create_api_key(client: httpx.Client, org_id: str, name: str, scopes: list[st
 
 
 def main() -> None:
-    if FIXTURE.exists() or ENV_FILE.exists():
-        existing = [str(path) for path in (FIXTURE, ENV_FILE) if path.exists()]
+    if FIXTURE.exists() or ENV_FILE.exists() or PRIVATE_KEY_FILE.exists():
+        existing = [str(path) for path in (FIXTURE, ENV_FILE, PRIVATE_KEY_FILE) if path.exists()]
         raise SystemExit(
             "Refusing to overwrite existing local fixture material: "
             + ", ".join(existing)
@@ -96,13 +97,19 @@ def main() -> None:
         "org_id": None,
         "tenant_b_org_id": None,
         "key_id": fingerprint,
-        "private_key_b64": base64.b64encode(bytes(key)).decode("ascii"),
         "action": ACTION,
         "parameters": PARAMETERS,
         "api_key_id": None,
         "tenant_b_api_key_id": None,
         "provisioning_complete": False,
     }
+    # Keep the signing secret in a separate owner-only file; the recovery journal
+    # contains identifiers only and can be inspected without exposing private key material.
+    private_fd = os.open(PRIVATE_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(private_fd, "w", encoding="ascii") as private_handle:
+        private_handle.write(base64.b64encode(bytes(key)).decode("ascii") + "\\n")
+        private_handle.flush()
+        os.fsync(private_handle.fileno())
     # Save before the first remote write so even an interrupted run has a journal.
     save_journal(state)
     api_key_a_raw = None
@@ -168,6 +175,7 @@ def main() -> None:
         f"export VGS_PASSPORT_TENANT_B_API_KEY={shlex.quote(api_key_b_raw)}",
         f"export VGS_PASSPORT_STAGING_URLS={shlex.quote(BASE)}",
         f"export VGS_PASSPORT_FIXTURE={shlex.quote(str(FIXTURE))}",
+        f"export VGS_PASSPORT_PRIVATE_KEY_FILE={shlex.quote(str(PRIVATE_KEY_FILE))}",
         "",
     ])
     ENV_FILE.write_text(env_text, encoding="utf-8")
@@ -178,6 +186,7 @@ def main() -> None:
     print(f"Agent: {state['agent_id']}")
     print(f"Fixture journal: {FIXTURE}")
     print(f"Private environment file: {ENV_FILE}")
+    print(f"Private signing-key file: {PRIVATE_KEY_FILE}")
     print("No credential values were printed. Keep both files out of Git.")
 
 
