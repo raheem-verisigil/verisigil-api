@@ -29,10 +29,22 @@ ENV_FILE = Path(os.getenv("VGS_PASSPORT_ENV_FILE", "passport_staging.env"))
 def save_journal(state: dict) -> None:
     """Persist progress after each remote mutation; never print secrets."""
     tmp = FIXTURE.with_suffix(FIXTURE.suffix + ".tmp")
-    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-    tmp.chmod(0o600)
-    tmp.replace(FIXTURE)
-    FIXTURE.chmod(0o600)
+    payload = (json.dumps(state, indent=2) + "\n").encode("utf-8")
+    # Create the temporary journal with restrictive permissions from the
+    # first filesystem operation; chmod-after-write leaves a permission window.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, FIXTURE)
+    except Exception:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def headers(org_id: str | None = None) -> dict[str, str]:
@@ -67,10 +79,12 @@ def create_api_key(client: httpx.Client, org_id: str, name: str, scopes: list[st
 
 
 def main() -> None:
-    if FIXTURE.exists():
+    if FIXTURE.exists() or ENV_FILE.exists():
+        existing = [str(path) for path in (FIXTURE, ENV_FILE) if path.exists()]
         raise SystemExit(
-            f"Refusing to overwrite existing fixture journal: {FIXTURE}. "
-            "Clean up or move it explicitly before starting another run."
+            "Refusing to overwrite existing local fixture material: "
+            + ", ".join(existing)
+            + ". Clean up or move it explicitly before starting another run."
         )
     key = SigningKey.generate()
     public_key = base64.b64encode(bytes(key.verify_key)).decode("ascii")
@@ -130,7 +144,7 @@ def main() -> None:
             )
             state["api_key_id"] = api_key_a["key_id"]
             api_key_a_raw = api_key_a["api_key"]
-            # Store the raw key only in the owner-only journal and environment file.
+            # The journal stores only the revocation identifier, never the raw API key.
             save_journal(state)
 
             api_key_b = create_api_key(
