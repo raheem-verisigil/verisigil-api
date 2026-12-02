@@ -1,0 +1,72 @@
+name: Passport two-instance replay acceptance (staging only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: passport-two-instance-replay-staging
+  cancel-in-progress: false
+
+jobs:
+  two-instance-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VGS_PASSPORT_STAGING_BASE_URL: ${{ secrets.VGS_PASSPORT_STAGING_BASE_URL }}
+      VGS_PASSPORT_STAGING_API_B_URL: ${{ secrets.VGS_PASSPORT_STAGING_API_B_URL }}
+      OWNER_SUPABASE_JWT: ${{ secrets.OWNER_SUPABASE_JWT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install isolated acceptance dependencies
+        run: python -m pip install --disable-pip-version-check httpx pytest pytest-asyncio pynacl rfc8785
+      - name: Validate staging endpoints and owner credential presence
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+
+          required = (
+              "VGS_PASSPORT_STAGING_BASE_URL",
+              "VGS_PASSPORT_STAGING_API_B_URL",
+              "OWNER_SUPABASE_JWT",
+          )
+          missing = [name for name in required if not os.environ.get(name, "").strip()]
+          if missing:
+              raise SystemExit("Missing required GitHub Actions secrets: " + ", ".join(missing))
+
+          hosts = []
+          for name in required[:2]:
+              value = os.environ[name].strip().rstrip("/")
+              parsed = urlparse(value)
+              host = (parsed.hostname or "").lower()
+              if parsed.scheme != "https" or not host.endswith(".up.railway.app") or "production" in host:
+                  raise SystemExit(f"Refusing non-approved staging endpoint in {name}.")
+              hosts.append(host)
+          if hosts[0] == hosts[1]:
+              raise SystemExit("API A and API B must be distinct independently deployed services.")
+          print("PASS: two distinct HTTPS Railway staging hosts configured; credential values withheld.")
+          PY
+      - name: Provision disposable synthetic tenants and agent
+        run: python scripts/provision_passport_staging_fixture.py
+      - name: Run authenticated two-instance replay and isolation acceptance
+        run: |
+          set -euo pipefail
+          set -a
+          source passport_staging.env
+          set +a
+          export VGS_PASSPORT_STAGING_URLS="${VGS_PASSPORT_STAGING_BASE_URL},${VGS_PASSPORT_STAGING_API_B_URL}"
+          pytest -q -ra tests/passport_runtime_authority_acceptance.py
+      - name: Revoke disposable credentials and agent
+        if: always()
+        run: |
+          if [ -f passport_staging_fixture.json ]; then
+            python scripts/cleanup_passport_staging_fixture.py
+          else
+            echo "No fixture journal exists; no remote fixture cleanup was required."
+          fi
