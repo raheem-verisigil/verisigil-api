@@ -40,7 +40,6 @@ def connect(db_path: str) -> sqlite3.Connection:
         db = sqlite3.connect(db_path, timeout=10, isolation_level=None)
         db.execute("PRAGMA busy_timeout = 10000")
         db.execute("PRAGMA synchronous = FULL")
-        db.execute("PRAGMA journal_mode = WAL")
         db.execute(SCHEMA)
         return db
     except sqlite3.Error as exc:
