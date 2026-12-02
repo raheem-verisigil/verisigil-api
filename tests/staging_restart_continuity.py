@@ -24,11 +24,11 @@ from pathlib import Path
 import rfc8785
 from nacl.signing import SigningKey
 
-SUPA = os.environ.get("VERIGIL_STAGING_SUPABASE_URL", "").rstrip("/")
-ANON = os.environ.get("VERIGIL_STAGING_SUPABASE_ANON_KEY", "")
+SUPA = os.environ.get("VERISIGIL_STAGING_SUPABASE_URL", "").rstrip("/")
+ANON = os.environ.get("VERISIGIL_STAGING_SUPABASE_ANON_KEY", "")
 OWNER = (
-    os.environ.get("VERIGIL_STAGING_TEST_OWNER_EMAIL", ""),
-    os.environ.get("VERIGIL_STAGING_TEST_OWNER_PASSWORD", ""),
+    os.environ.get("VERISIGIL_STAGING_TEST_OWNER_EMAIL", ""),
+    os.environ.get("VERISIGIL_STAGING_TEST_OWNER_PASSWORD", ""),
 )
 BASES = [
     item.strip().rstrip("/")
@@ -41,10 +41,10 @@ CHECKPOINT = Path(os.environ.get(
 
 missing = [
     name for name, value in {
-        "VERIGIL_STAGING_SUPABASE_URL": SUPA,
-        "VERIGIL_STAGING_SUPABASE_ANON_KEY": ANON,
-        "VERIGIL_STAGING_TEST_OWNER_EMAIL": OWNER[0],
-        "VERIGIL_STAGING_TEST_OWNER_PASSWORD": OWNER[1],
+        "VERISIGIL_STAGING_SUPABASE_URL": SUPA,
+        "VERISIGIL_STAGING_SUPABASE_ANON_KEY": ANON,
+        "VERISIGIL_STAGING_TEST_OWNER_EMAIL": OWNER[0],
+        "VERISIGIL_STAGING_TEST_OWNER_PASSWORD": OWNER[1],
         "VGS_PASSPORT_STAGING_URLS": BASES,
     }.items() if not value
 ]
