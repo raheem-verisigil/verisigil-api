@@ -227,7 +227,11 @@ def verify():
         ), "receipt identity changed across restart"
         print("PASS: signed pending receipt survived restart and is readable through both API instances.")
 
-        remaining = [item[1].get("consumable") is True for item in observations]
+        consumable_states = [item[1].get("consumable") for item in observations]
+        assert all(type(value) is bool for value in consumable_states), (
+            "receipt endpoint did not return a boolean consumable state from both API instances"
+        )
+        remaining = [value is True for value in consumable_states]
         if all(remaining):
             status, consumed = call(
                 BASES[1], "/v1/runtime/authority/consume",
