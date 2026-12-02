@@ -1,13 +1,11 @@
 import importlib.util
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
-MODULE_PATH = Path(__file__).with_name("replay_recovery_demo.py")
-spec = importlib.util.spec_from_file_location("replay_recovery_demo", MODULE_PATH)
-demo = importlib.util.module_from_spec(spec)
-assert spec and spec.loader
-spec.loader.exec_module(demo)
+sys.path.insert(0, str(Path(__file__).parent))
+import replay_recovery_demo as demo
 
 
 class ReplayRecoveryDemoTests(unittest.TestCase):
