@@ -39,6 +39,7 @@ jobs:
               "finally:",
               'checkpoint["cleanup"] = "agent_revoked"',
               "datetime.now(timezone.utc) >= expiry",
+              "type(value) is bool",
           )
           missing = [item for item in required if item not in source]
           if missing:
