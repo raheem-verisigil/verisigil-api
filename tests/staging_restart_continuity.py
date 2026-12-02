@@ -50,12 +50,26 @@ missing = [
 ]
 if missing:
     raise SystemExit("Missing isolated-staging configuration: " + ", ".join(missing))
-if not SUPA.startswith("https://") or len(BASES) < 2:
-    raise SystemExit("Require HTTPS Supabase and two independent staging API URLs.")
+supa_url = urllib.parse.urlparse(SUPA)
+if (
+    supa_url.scheme != "https" or not supa_url.hostname
+    or supa_url.username or supa_url.password or supa_url.query or supa_url.fragment
+    or len(BASES) != 2
+):
+    raise SystemExit("Require an HTTPS Supabase URL and exactly two independent staging API URLs.")
+API_HOSTS = []
 for base in BASES:
-    host = urllib.parse.urlparse(base).hostname or ""
-    if not base.startswith("https://") or not host.endswith(".up.railway.app") or "production" in host.lower():
+    parsed = urllib.parse.urlparse(base)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme != "https" or not host.endswith(".up.railway.app")
+        or "production" in host or parsed.username or parsed.password
+        or parsed.query or parsed.fragment or parsed.path not in ("", "/")
+    ):
         raise SystemExit("Refusing non-isolated or non-HTTPS API target: " + host)
+    API_HOSTS.append(host)
+if API_HOSTS[0] == API_HOSTS[1]:
+    raise SystemExit("API A and API B must be distinct independently deployed staging hosts.")
 
 def call(base, path, method="GET", headers=None, payload=None):
     data = None if payload is None else json.dumps(payload).encode()
@@ -189,66 +203,77 @@ def verify():
     if not CHECKPOINT.exists():
         raise SystemExit(f"Checkpoint not found: {CHECKPOINT}; run prepare first.")
     checkpoint = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
+    if checkpoint.get("prepare_api") != BASES[0] or checkpoint.get("verify_apis") != BASES:
+        raise SystemExit("Refusing checkpoint: its API endpoints do not match the current isolated-staging configuration.")
+    if not checkpoint.get("org_id") or not checkpoint.get("agent_id") or not checkpoint.get("commitment_id"):
+        raise SystemExit("Refusing incomplete restart checkpoint.")
     owner = login()
     headers = {**owner, "x-org-id": checkpoint["org_id"]}
-    observations = []
-    for base in checkpoint["verify_apis"]:
-        status, receipt = call(
-            base, f"/v1/runtime/authority/receipts/{checkpoint['commitment_id']}",
-            headers=headers,
-        )
-        assert status == 200 and receipt.get("issuer_signature_valid") is True, (
-            f"receipt missing or signature invalid after restart at {base}: HTTP {status}"
-        )
-        assert receipt.get("consumed") is False, "restart probe unexpectedly consumed before verification"
-        observations.append((base, receipt))
-    assert all(
-        item[1].get("receipt", {}).get("commitment_id") == checkpoint["commitment_id"]
-        for item in observations
-    ), "receipt identity changed across restart"
-    print("PASS: signed pending receipt survived restart and is readable through both API instances.")
-
-    remaining = [
-        item[1].get("consumable") is True for item in observations
-    ]
-    if all(remaining):
-        status, consumed = call(
-            checkpoint["verify_apis"][1], "/v1/runtime/authority/consume",
-            "POST", headers, checkpoint["consume_request"],
-        )
-        assert status == 200 and consumed.get("execution_authorized") is True and consumed.get("actuator_invoked") is False, (
-            f"post-restart consume failed: HTTP {status}"
-        )
-        for base in checkpoint["verify_apis"]:
-            status, final = call(
+    try:
+        observations = []
+        for base in BASES:
+            status, receipt = call(
                 base, f"/v1/runtime/authority/receipts/{checkpoint['commitment_id']}",
                 headers=headers,
             )
-            assert status == 200 and final.get("consumed") is True and final.get("consumable") is False, (
-                f"post-restart consumption not durable through {base}: HTTP {status}"
+            assert status == 200 and receipt.get("issuer_signature_valid") is True, (
+                f"receipt missing or signature invalid after restart at {base}: HTTP {status}"
             )
-        checkpoint["state"] = "restart_survival_and_post_restart_consume_verified"
-        print("PASS: commitment remained consumable after restart and was consumed once across both API instances.")
-    else:
-        assert all(item[1].get("consumable") is False for item in observations), (
-            "API instances disagree about consumability after restart"
-        )
-        checkpoint["state"] = "durable_receipt_survival_verified_but_ttl_expired_before_consume"
-        print("PASS: receipt persistence/signature survived restart; TTL expired before post-restart consume.")
-        print("NOT PROVEN: post-restart consumability. Repeat with a faster controlled restart inside the 60-second TTL.")
+            assert receipt.get("consumed") is False, "restart probe unexpectedly consumed before verification"
+            observations.append((base, receipt))
+        assert all(
+            item[1].get("receipt", {}).get("commitment_id") == checkpoint["commitment_id"]
+            for item in observations
+        ), "receipt identity changed across restart"
+        print("PASS: signed pending receipt survived restart and is readable through both API instances.")
 
-    status, revoked = call(
-        checkpoint["verify_apis"][1],
-        f"/v1/agent-identity/agents/{checkpoint['agent_id']}/revoke",
-        "POST", headers,
-    )
-    assert status == 200 and revoked.get("status") == "REVOKED", (
-        f"restart probe agent cleanup/revocation failed: HTTP {status}"
-    )
-    checkpoint["cleanup"] = "agent_revoked"
-    checkpoint["verified_at"] = datetime.now(timezone.utc).isoformat()
-    CHECKPOINT.write_text(json.dumps(checkpoint, indent=2) + "\n", encoding="utf-8")
-    print("PASS: synthetic restart-probe agent revoked after verification.")
+        consumable_states = [item[1].get("consumable") for item in observations]
+        assert all(type(value) is bool for value in consumable_states), (
+            "receipt endpoint did not return a boolean consumable state from both API instances"
+        )
+        remaining = [value is True for value in consumable_states]
+        if all(remaining):
+            status, consumed = call(
+                BASES[1], "/v1/runtime/authority/consume",
+                "POST", headers, checkpoint["consume_request"],
+            )
+            assert status == 200 and consumed.get("execution_authorized") is True and consumed.get("actuator_invoked") is False, (
+                f"post-restart consume failed: HTTP {status}"
+            )
+            for base in BASES:
+                status, final = call(
+                    base, f"/v1/runtime/authority/receipts/{checkpoint['commitment_id']}",
+                    headers=headers,
+                )
+                assert status == 200 and final.get("consumed") is True and final.get("consumable") is False, (
+                    f"post-restart consumption not durable through {base}: HTTP {status}"
+                )
+            checkpoint["state"] = "restart_survival_and_post_restart_consume_verified"
+            print("PASS: commitment remained consumable after restart and was consumed once across both API instances.")
+        else:
+            assert remaining == [False, False], "API instances disagree about post-restart consumability"
+            expiry = datetime.fromisoformat(checkpoint["expires_at"].replace("Z", "+00:00"))
+            assert datetime.now(timezone.utc) >= expiry, (
+                "commitment became non-consumable before its recorded expiry; this is not a TTL partial pass"
+            )
+            checkpoint["state"] = "durable_receipt_survival_verified_but_ttl_expired_before_consume"
+            print("PARTIAL: receipt persistence/signature survived restart; recorded TTL expired before post-restart consume.")
+            print("NOT PROVEN: post-restart consumability. Repeat with a faster controlled restart inside the 60-second TTL.")
+
+        checkpoint["verified_at"] = datetime.now(timezone.utc).isoformat()
+        CHECKPOINT.write_text(json.dumps(checkpoint, indent=2) + "\n", encoding="utf-8")
+    finally:
+        status, revoked = call(
+            BASES[1],
+            f"/v1/agent-identity/agents/{checkpoint['agent_id']}/revoke",
+            "POST", headers,
+        )
+        assert status == 200 and revoked.get("status") == "REVOKED", (
+            f"restart probe agent cleanup/revocation failed: HTTP {status}"
+        )
+        checkpoint["cleanup"] = "agent_revoked"
+        CHECKPOINT.write_text(json.dumps(checkpoint, indent=2) + "\n", encoding="utf-8")
+        print("PASS: synthetic restart-probe agent revoked after verification.")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in {"prepare", "verify"}:

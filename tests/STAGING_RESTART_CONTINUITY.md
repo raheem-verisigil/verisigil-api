@@ -20,7 +20,7 @@ Set these locally in a protected shell; never commit them or paste them into cha
 - `VERISIGIL_STAGING_TEST_OWNER_PASSWORD`: dedicated staging owner password.
 - `VGS_PASSPORT_STAGING_URLS`: comma-separated API A and API B HTTPS Railway staging URLs.
 
-The script rejects non-HTTPS, non-Railway, production-labelled hosts, and requires two URLs. Keep the checkpoint file private; it contains tenant/agent/commitment identifiers and a signed consume request, but no passwords, access tokens, API keys, or private signing keys.
+The script requires exactly two distinct HTTPS Railway staging hosts, rejects production-labelled hosts and URL credentials/query strings, and binds the verification checkpoint to the exact API A/API B endpoint pair used during preparation. Keep the checkpoint file private; it contains tenant/agent/commitment identifiers and a signed consume request, but no passwords, access tokens, API keys, or private signing keys.
 
 ## Procedure
 
@@ -28,12 +28,13 @@ The script rejects non-HTTPS, non-Railway, production-labelled hosts, and requir
 2. Run `python tests/staging_restart_continuity.py prepare`.
 3. Immediately restart **API A only** in the Railway staging environment. Do not redeploy or restart the database. Wait for API A's readiness endpoint to return healthy.
 4. Run `python tests/staging_restart_continuity.py verify` as soon as possible. The authority commitment TTL is capped at 60 seconds.
-5. Preserve the checkpoint and output as evidence. The script revokes the synthetic agent after verification; the API does not currently expose tenant deletion, so the empty synthetic tenant record remains.
+5. Preserve the checkpoint and output as evidence. Verification revokes the synthetic agent in a `finally` cleanup path, including when a verification assertion fails. The API does not currently expose tenant deletion, so the empty synthetic tenant record remains.
 
 ## Pass criteria and interpretation
 
 - **Full pass:** signed receipt is readable and valid through both APIs after API A restart; it remains consumable within TTL; API B consumes it once; both APIs subsequently report it consumed and non-consumable; synthetic agent revocation succeeds.
-- **Partial pass:** receipt persistence/signature survives but TTL expires before post-restart consume. This does not prove post-restart consumability; repeat with a faster controlled restart.
+- **Partial pass:** receipt persistence/signature survives and both APIs report non-consumable only after the recorded expiry timestamp has elapsed. This does not prove post-restart consumability; repeat with a faster controlled restart.
+- **Fail:** a commitment becomes non-consumable before its recorded expiry, the two APIs disagree, or the checkpoint endpoint pair differs from the current configured pair.
 - **Fail:** receipt is missing/invalid, API instances disagree, post-restart consume is not exactly once, or cleanup/revocation fails.
 - A successful run proves only the named staging deployment and tested code version. It does not prove downstream actuator enforcement or production readiness.
 

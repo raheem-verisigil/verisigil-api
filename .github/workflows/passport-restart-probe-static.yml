@@ -1,0 +1,48 @@
+name: Passport restart probe static validation
+
+on:
+  push:
+    paths:
+      - "tests/staging_restart_continuity.py"
+      - "tests/STAGING_RESTART_CONTINUITY.md"
+      - ".github/workflows/passport-restart-probe-static.yml"
+  pull_request:
+    paths:
+      - "tests/staging_restart_continuity.py"
+      - "tests/STAGING_RESTART_CONTINUITY.md"
+      - ".github/workflows/passport-restart-probe-static.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-and-safety-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile restart probe without importing secrets or contacting staging
+        run: python -m py_compile tests/staging_restart_continuity.py
+      - name: Verify protected endpoint and cleanup safeguards are present
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          source = Path("tests/staging_restart_continuity.py").read_text()
+          required = (
+              "len(BASES) != 2",
+              "API_HOSTS[0] == API_HOSTS[1]",
+              'checkpoint.get("prepare_api") != BASES[0]',
+              'checkpoint.get("verify_apis") != BASES',
+              "finally:",
+              'checkpoint["cleanup"] = "agent_revoked"',
+              "datetime.now(timezone.utc) >= expiry",
+              "type(value) is bool",
+          )
+          missing = [item for item in required if item not in source]
+          if missing:
+              raise SystemExit("Missing restart-probe safeguards: " + ", ".join(missing))
+          print("PASS: endpoint isolation, checkpoint binding, TTL interpretation, and cleanup safeguards are present.")
+          PY
