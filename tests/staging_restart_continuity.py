@@ -257,7 +257,7 @@ def verify():
             print("NOT PROVEN: post-restart consumability. Repeat with a faster controlled restart inside the 60-second TTL.")
 
         checkpoint["verified_at"] = datetime.now(timezone.utc).isoformat()
-        CHECKPOINT.write_text(json.dumps(checkpoint, indent=2) + "\\n", encoding="utf-8")
+        CHECKPOINT.write_text(json.dumps(checkpoint, indent=2) + "\n", encoding="utf-8")
     finally:
         status, revoked = call(
             BASES[1],
@@ -268,7 +268,7 @@ def verify():
             f"restart probe agent cleanup/revocation failed: HTTP {status}"
         )
         checkpoint["cleanup"] = "agent_revoked"
-        CHECKPOINT.write_text(json.dumps(checkpoint, indent=2) + "\\n", encoding="utf-8")
+        CHECKPOINT.write_text(json.dumps(checkpoint, indent=2) + "\n", encoding="utf-8")
         print("PASS: synthetic restart-probe agent revoked after verification.")
 
 if __name__ == "__main__":
