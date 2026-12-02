@@ -99,3 +99,12 @@ Confirm both revocations succeeded, then securely remove the local fixture and e
 
 **BLOCKED is not PASS.** Source inspection, startup health, mocks, or a successful SQL function review are not live lifecycle evidence. No merge to production or production deployment follows automatically from this protocol.
  main
+
+## Automated two-instance staging acceptance
+
+The manual GitHub Actions workflow [`Passport two-instance replay acceptance (staging only)`](.github/workflows/passport-two-instance-replay-acceptance.yml) provisions disposable synthetic tenants and an agent, runs the authenticated Passport acceptance suite against two distinct API hosts, and attempts credential/agent revocation in an `always()` cleanup step.
+
+Configure these repository Actions secrets before dispatching it: `VGS_PASSPORT_STAGING_BASE_URL` (API A), `VGS_PASSPORT_STAGING_API_B_URL` (API B), and `OWNER_SUPABASE_JWT` (owner JWT for the isolated staging Supabase project). Both API services must use the same isolated staging database. The workflow rejects non-HTTPS, non-Railway, production-labelled, or duplicate API hosts. It does not restart a Railway service; restart continuity remains a separate controlled experiment using `tests/staging_restart_continuity.py`.
+
+A successful workflow run demonstrates the acceptance suite against the named staging deployment only. It does not prove downstream actuator enforcement or production readiness. Cleanup failures must be investigated; do not treat an incomplete cleanup as success.
+

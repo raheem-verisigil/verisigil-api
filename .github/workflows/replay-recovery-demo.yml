@@ -1,0 +1,31 @@
+name: Replay Recovery Demo — Local Reference Model
+
+on:
+  push:
+    paths:
+      - "demo/replay-recovery/**"
+      - ".github/workflows/replay-recovery-demo.yml"
+  pull_request:
+    paths:
+      - "demo/replay-recovery/**"
+      - ".github/workflows/replay-recovery-demo.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reference-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run executable replay and recovery tests
+        run: python -m unittest discover -s demo/replay-recovery -v
+      - name: Run demonstration and validate evidence classification
+        run: |
+          python demo/replay-recovery/replay_recovery_demo.py --json > replay-demo-report.json
+          python -c "import json; r=json.load(open('replay-demo-report.json')); assert r['passed']; assert r['classification']=='LOCAL_REFERENCE_MODEL_ONLY_NOT_DEPLOYED_VERISIGIL_EVIDENCE'"

@@ -39,6 +39,10 @@ https://verisigil-security-repair-test-staging.up.railway.app
 
 **This is a staging evaluation surface, not the production API. Do not use production credentials or production data for reproduction.**
 
+## Replay & recovery demonstrator
+
+A focused independent local reference model is available in [`demo/replay-recovery/`](demo/replay-recovery/). It exercises two independent processes racing to consume one commitment, restart replay denial, lost-response retry, and action-parameter binding. **It is explicitly a local SQLite reference model, not live API/Supabase or production evidence.** See its README for commands and the remaining authenticated staging gates.
+
 ## Start here
 
 1. Read [EVIDENCE_BASELINE.md](EVIDENCE_BASELINE.md) for the controlling claim and evidence status.
