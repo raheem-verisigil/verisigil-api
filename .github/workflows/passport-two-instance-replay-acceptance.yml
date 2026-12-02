@@ -76,7 +76,7 @@ jobs:
               raise SystemExit("Supabase did not return a valid access token.")
           print(f"::add-mask::{access_token}")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write("OWNER_SUPABASE_JWT=" + access_token + "\\n")
+              env_file.write("OWNER_SUPABASE_JWT=" + access_token + "\n")
           print("PASS: dedicated staging owner authenticated; short-lived access token masked.")
           PY
       - name: Validate staging endpoints and owner credential presence
