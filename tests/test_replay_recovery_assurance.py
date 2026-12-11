@@ -20,6 +20,8 @@ class FakeAsyncClient:
 
 @pytest.mark.asyncio
 async def test_consume_calls_authoritative_rpc_with_bound_ids(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://unit-test.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "unit-test-service-key-not-a-credential")
     capture=[]
     monkeypatch.setattr(durable.httpx,"AsyncClient",lambda **kwargs: FakeAsyncClient(type("R",(),{"status_code":200,"json":lambda self:{"ruling":"ALLOW","proposal_id":"p-1"}})(),capture))
     result=await durable.consume_validation_receipt("r-1","p-1")
@@ -29,12 +31,16 @@ async def test_consume_calls_authoritative_rpc_with_bound_ids(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_row_consume_result_is_non_authorizing(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://unit-test.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "unit-test-service-key-not-a-credential")
     capture=[]
     monkeypatch.setattr(durable.httpx,"AsyncClient",lambda **kwargs: FakeAsyncClient(type("R",(),{"status_code":200,"json":lambda self:None})(),capture))
     assert await durable.consume_validation_receipt("already-consumed","p-2") is None
 
 @pytest.mark.asyncio
 async def test_rpc_http_failure_is_unavailable(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://unit-test.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "unit-test-service-key-not-a-credential")
     capture=[]
     monkeypatch.setattr(durable.httpx,"AsyncClient",lambda **kwargs: FakeAsyncClient(type("R",(),{"status_code":503,"json":lambda self:{"error":"unavailable"}})(),capture))
     with pytest.raises(durable.ReceiptPersistenceUnavailable):
@@ -42,6 +48,8 @@ async def test_rpc_http_failure_is_unavailable(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_rpc_invalid_response_shape_is_unavailable(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://unit-test.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "unit-test-service-key-not-a-credential")
     capture=[]
     monkeypatch.setattr(durable.httpx,"AsyncClient",lambda **kwargs: FakeAsyncClient(type("R",(),{"status_code":200,"json":lambda self:["unexpected"]})(),capture))
     with pytest.raises(durable.ReceiptPersistenceUnavailable):
