@@ -55,6 +55,11 @@ class ExecutionIntentContractTests(unittest.TestCase):
         envelope["schema"] = "VGS-EXECUTION-INTENT-0.9"
         self.assertFalse(verify_intent_envelope(envelope, BASE["payload"]))
 
+    def test_incomplete_envelope_is_not_verified(self):
+        envelope = self.build()
+        del envelope["audience"]
+        self.assertFalse(verify_intent_envelope(envelope, BASE["payload"]))
+
     def test_raw_payload_is_not_embedded_in_envelope(self):
         envelope = self.build()
         self.assertNotIn("payload", envelope)
