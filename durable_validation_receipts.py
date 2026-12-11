@@ -316,13 +316,22 @@ def install_durable_middleware(app, core, receipt_cache, authority_check,
                     "checked_at": now_fn(),
                     "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
                 }, status_code=403)
-            if consumed != record:
+            # The RPC returns the atomically consumed database row as JSON,
+            # not the nested record alone. Validate both row identity and the
+            # exact nested record before issuing execution authorization.
+            consumed_record = consumed.get("record") if isinstance(consumed, dict) else None
+            if (
+                consumed.get("revalidation_id") != rid
+                or consumed.get("proposal_id") != proposal_id
+                or not consumed.get("consumed_at")
+                or consumed_record != record
+            ):
                 return JSONResponse({
                     "revalidation_id": rid,
                     "proposal_id": proposal_id,
                     "ruling": "REVALIDATION_RECEIPT_CHANGED",
                     "allowed": False,
-                    "reason": "The atomically consumed record differs from the validated record.",
+                    "reason": "The atomically consumed database row differs from the validated receipt.",
                     "checked_at": now_fn(),
                     "consequence_boundary": "NO_EXECUTION_AUTHORIZATION_ISSUED",
                 }, status_code=503)
