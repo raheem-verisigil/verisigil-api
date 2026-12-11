@@ -116,11 +116,25 @@ def verify_intent_envelope(envelope: dict[str, Any], payload: dict[str, Any]) ->
     if envelope.get("schema") != SCHEMA:
         return False
     try:
+        required = (
+            "tenant_id", "transaction_id", "agent_id", "action", "target",
+            "payload_sha256", "idempotency_key", "execution_boundary",
+            "audience", "issued_at", "expires_at", "intent_sha256",
+        )
+        if any(key not in envelope for key in required):
+            return False
+        for field in (
+            "tenant_id", "transaction_id", "agent_id", "action", "target",
+            "idempotency_key", "execution_boundary", "audience",
+        ):
+            _identifier(envelope[field], field)
         issued = _aware_utc(envelope.get("issued_at"), "issued_at")
         expires = _aware_utc(envelope.get("expires_at"), "expires_at")
         if expires <= issued:
             return False
         if envelope.get("payload_sha256") != sha256_digest(payload):
+            return False
+        if not isinstance(envelope.get("payload_sha256"), str) or not _SHA256_RE.fullmatch(envelope["payload_sha256"]):
             return False
         supplied_digest = envelope.get("intent_sha256")
         if not isinstance(supplied_digest, str) or not _SHA256_RE.fullmatch(supplied_digest):
