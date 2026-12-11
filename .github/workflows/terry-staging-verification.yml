@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - security/proof-verification-hardening-20261113
+      - feature/execution-assurance-gcc-v02
     paths:
       - "requirements.txt"
       - "main.py"
@@ -11,6 +12,7 @@ on:
       - "verisigil_entrypoint.py"
       - "durable_validation_receipts.py"
       - "proof_verification.py"
+      - "execution_assurance/**"
       - "supabase/migrations/**"
       - "tests/**"
       - ".github/workflows/terry-staging-verification.yml"
