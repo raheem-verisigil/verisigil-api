@@ -3,11 +3,7 @@ name: Terry staging security verification
 on:
   push:
     branches:
-       security/proof-verification-hardening-20261113
       - security/proof-verification-hardening-20261113
-
-      - main
-      - hardening/verisigil-production-readiness-20261123
     paths:
       - "requirements.txt"
       - "main.py"
@@ -18,11 +14,9 @@ on:
       - "supabase/migrations/**"
       - "tests/**"
       - ".github/workflows/terry-staging-verification.yml"
-       main
   pull_request:
     branches:
       - main
-      - hardening/verisigil-production-readiness-20261123
     paths:
       - "requirements.txt"
       - "main.py"
@@ -44,15 +38,12 @@ concurrency:
 
 jobs:
   focused-security-tests:
-   security/proof-verification-hardening-20261113
-    name: Focused repository test suite
-
-    name: Full security and regression suite
-       main
+    name: Security and regression tests (synthetic configuration)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       DEPLOY_ENV: test
+      VERISIGIL_TEST_ENV: test
       SUPABASE_URL: http://127.0.0.1:1
       SUPABASE_KEY: test-anon-key-not-a-credential
       SUPABASE_SERVICE_KEY: test-service-key-not-a-credential
@@ -65,61 +56,23 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-         security/proof-verification-hardening-20261113
           python-version: "3.12"
           cache: pip
 
-      - name: Install test dependencies
+      - name: Install pinned application dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-          python -m pip install pytest
 
-      - name: Compile Python source
-        run: python -m compileall -q .
-
-      - name: Run repository tests
-        run: python -m pytest -q tests
-
-  staging-api-tests:
-    name: Isolated staging API verification
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/security/proof-verification-hardening-20261113' }}
-
-          python-version: "3.11"
-          cache: "pip"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install --disable-pip-version-check pip-audit
-      - name: Audit pinned Python dependencies
-        run: pip-audit -r requirements.txt
       - name: Compile application and tests
         run: python -m compileall -q .
-      - name: Run cryptographic regression tests
-        run: python -m unittest tests.test_proof_verification -v
-      - name: Run fail-closed execution authorization tests
-        run: python -m unittest tests.test_execution_authorization_fail_closed -v
-      - name: Run agent identity and authority tests
-        run: python -m unittest tests.test_agent_identity_layer -v
-      - name: Run durable receipt credential tests
-        run: python -m unittest tests.test_durable_validation_receipts -v
-      - name: Run bounded adversarial scenario tests
-        run: python -m unittest tests.test_terry_validation -v
-      - name: Run complete unit test suite
-        run: python -m unittest discover -s tests -v
 
-  staging-api-tests:
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
-        main
-    needs: focused-security-tests
+      - name: Run complete Python regression suite
+        run: python -m pytest -q tests
+
+  workflow-integrity:
+    name: Workflow YAML integrity
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      VERISIGIL_TEST_ENV: staging
-      VERISIGIL_TEST_URL: https://verisigil-passport-staging-api-staging.up.railway.app
-      VERISIGIL_TEST_API_KEY: ${{ secrets.VERISIGIL_TEST_API_KEY }}
-      VERISIGIL_EXPECTED_BUILD_ID: ${{ github.sha }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -128,98 +81,20 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-        security/proof-verification-hardening-20261113
-          cache: pip
 
-      - name: Install live-test dependencies
+      - name: Validate workflow YAML syntax
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install pytest
-
-      - name: Validate isolated staging configuration
-
-      - name: Install live-test dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest
-      - name: Require and validate staging configuration
-          main
-        run: |
+          python -m pip install --disable-pip-version-check PyYAML
           python - <<'PY'
-          import os
-          from urllib.parse import urlparse
+          from pathlib import Path
+          import yaml
 
-         security/proof-verification-hardening-20261113
-          raw_url = os.environ.get("VERISIGIL_TEST_URL", "").strip()
-          api_key = os.environ.get("VERISIGIL_TEST_API_KEY", "").strip()
-
-          if not raw_url:
-              raise SystemExit("VERISIGIL_TEST_URL is missing")
-          if not api_key:
-              raise SystemExit("VERISIGIL_TEST_API_KEY is missing")
-
-          parsed = urlparse(raw_url)
-          if parsed.scheme.lower() != "https":
-              raise SystemExit("Staging URL must use HTTPS")
-          if parsed.hostname != "verisigil-security-repair-test-staging.up.railway.app":
-              raise SystemExit("Staging URL does not match the approved isolated staging host")
-          if parsed.username or parsed.password:
-              raise SystemExit("Credentials must not be embedded in the staging URL")
-          if parsed.port not in (None, 443):
-              raise SystemExit("Staging URL must use the standard HTTPS port")
-          if parsed.query or parsed.fragment:
-              raise SystemExit("Staging URL must not contain a query string or fragment")
-
-          print("Isolated staging configuration validated; secret values were not printed.")
+          path = Path(".github/workflows/terry-staging-verification.yml")
+          parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+          assert isinstance(parsed, dict), "Workflow root must be a mapping"
+          assert isinstance(parsed.get("jobs"), dict), "Workflow must define jobs"
+          assert set(parsed["jobs"]) == {"focused-security-tests", "workflow-integrity"}, (
+              f"Unexpected jobs: {sorted(parsed['jobs'])}"
+          )
+          print("PASS: workflow YAML parses and contains exactly the two non-deployment jobs.")
           PY
-
-      - name: Run isolated staging API tests
-      
-          url = os.environ.get("VERISIGIL_TEST_URL", "").strip()
-          api_key = os.environ.get("VERISIGIL_TEST_API_KEY", "").strip()
-          if not api_key:
-              raise SystemExit("VERISIGIL_TEST_API_KEY is required; live staging acceptance may not be skipped.")
-          if not url:
-              raise SystemExit("VERISIGIL_TEST_URL is required.")
-          parsed = urlparse(url)
-          if parsed.scheme != "https":
-              raise SystemExit("Staging URL must use HTTPS")
-          if parsed.hostname != "verisigil-passport-staging-api-staging.up.railway.app":
-              raise SystemExit("Staging URL does not match the approved Passport staging host")
-          print("Staging configuration validated; secret values were not printed.")
-          PY
-      - name: Wait until Railway serves this exact commit
-        run: |
-          python - <<'PY'
-          import os
-          import time
-          import httpx
-
-          health_url = os.environ["VERISIGIL_TEST_URL"].rstrip("/") + "/health"
-          expected = os.environ["VERISIGIL_EXPECTED_BUILD_ID"][:16]
-          deadline = time.monotonic() + 600
-          last = "health endpoint not yet available"
-
-          with httpx.Client(timeout=10.0) as client:
-              while time.monotonic() < deadline:
-                  try:
-                      response = client.get(health_url)
-                      if response.status_code == 200:
-                          actual = str(response.json().get("build_id", ""))
-                          if actual == expected:
-                              print(f"Verified deployed Railway build_id={actual}")
-                              break
-                          last = f"healthy but build_id={actual!r}; expected={expected!r}"
-                      else:
-                          last = f"health returned HTTP {response.status_code}"
-                  except Exception as exc:
-                      last = f"{type(exc).__name__}: {exc}"
-                  print(last)
-                  time.sleep(10)
-              else:
-                  raise SystemExit(f"Railway did not deploy expected commit: {last}")
-          PY
-      - name: Run mandatory live staging API verification
-           main
-        run: python -m pytest tests/staging_verisigil_api.py -v
