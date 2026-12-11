@@ -10,7 +10,7 @@ Strengthen regression coverage around the existing durable validation-receipt ad
 - SQL migration contract includes conditional consumption, primary-key uniqueness, restricted function privileges and SECURITY DEFINER.
 
 ## Evidence boundary
-These checks use a mocked HTTP client and source-level migration assertions. They are **not evidence** of real backend persistence, restart recovery, simultaneous consumption through two API instances, registry recovery, or downstream enforcement.
+These checks use a mocked HTTP client and source-level migration assertions. They are **not evidence** of durable persistence against a real isolated backend, restart recovery, simultaneous consumption through two API instances, registry recovery, or downstream enforcement. The mock verifies the adapter request contract only; it does not prove backend behavior.
 
 ## Required future integration evidence
 | Gate | Status |
