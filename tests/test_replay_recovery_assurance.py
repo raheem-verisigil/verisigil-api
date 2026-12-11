@@ -1,4 +1,5 @@
 """Replay/recovery assurance contract tests. Not live persistence or multi-instance proof."""
+# RPC tests use monkeypatched clients and synthetic HTTPS/service-key settings only.
 import os
 from pathlib import Path
 import pytest
