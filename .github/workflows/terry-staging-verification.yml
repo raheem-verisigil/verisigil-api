@@ -1,4 +1,4 @@
-name: Terry staging security verification
+name: Terry security verification and execution assurance contracts
 
 on:
   push:
