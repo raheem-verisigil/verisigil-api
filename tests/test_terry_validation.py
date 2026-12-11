@@ -121,7 +121,9 @@ class TerryValidationTests(unittest.TestCase):
                 return None
             row["consumed_at"] = "2026-11-13T00:00:00+00:00"
             row["consumed_proposal_id"] = proposal_id
-            return copy.deepcopy(row["record"])
+            # Match the database RPC contract: return the consumed table row,
+            # including the nested record and its identity/consumption fields.
+            return copy.deepcopy(row)
 
         durable.persist_validation_receipt = fake_persist
         durable.load_validation_receipt = fake_load
