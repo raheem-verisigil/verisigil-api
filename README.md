@@ -16,6 +16,14 @@ VeriSigil is being developed to answer that question at declared, protected exec
 
 VeriSigil complements existing identity, IAM, policy, model-safety, human-governance, and actuator systems. It does not replace them.
 
+## v0.2 Execution Assurance extension
+
+The v0.2 design and bounded contract foundation are documented in:
+- [Execution Assurance Architecture](docs/EXECUTION_ASSURANCE_ARCHITECTURE_V0_2.md)
+- [GCC Jurisdiction Pack Framework](docs/GCC_JURISDICTION_PACK_FRAMEWORK.md)
+
+The initial `execution_assurance` package provides canonical payload-bound intent envelopes and evidence-shape validators for policy provenance, human approvals and downstream outcomes. These contracts do not themselves issue execution authorizations, perform sanctions screening, authenticate external providers, or enforce a payment gateway. See the architecture document for the remaining implementation and proof gates.
+
 ## Current phase: PROVE
 
 The current evaluation is deliberately bounded. The current staging candidate includes a durable validation-receipt adapter and fail-closed execution-authorization middleware. Its tests exercise synthetic authority and capacity scenarios, receipt verification, and replay refusal.
